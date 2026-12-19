@@ -1,0 +1,14 @@
+[workspace]
+members = ["functionality"]
+
+[package]
+name = "DoolittleFactorisation"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+
+
+[workspace.dependencies]
+rand = "0.10.5"
+criterion = "0.8.2"
