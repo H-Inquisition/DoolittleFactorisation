@@ -1,14 +1,15 @@
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use functionality::{generate_matrix, lu_decomposition};
+use functionality::decompositions::lu_decomposition_sequential;
+use functionality::helpers::generate_matrix;
 use std::hint::black_box;
 
 fn doolittle_bench(c: &mut Criterion) {
     let mut group = c.benchmark_group("lu_decomposition");
-    for size in [2000, 5000, 10000] {
-        let matrix = generate_matrix(size);
+    for size in [1500] {
+        let matrix = generate_matrix(size, 1);
         group.bench_with_input(BenchmarkId::from_parameter(size), &matrix, |b, m| {
             b.iter(|| {
-                let (l, u) = lu_decomposition(black_box(m));
+                let (l, u) = lu_decomposition_sequential(black_box(m));
                 black_box((l, u))
             });
         });
