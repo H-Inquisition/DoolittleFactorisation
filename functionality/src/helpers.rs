@@ -1,5 +1,6 @@
 use rand::RngExt;
 use std::thread;
+
 pub fn generate_matrix(size: usize, num_threads: usize) -> Vec<Vec<f64>> {
     let mut matrix = vec![vec![0.0; size]; size];
     let chunk_size = size.div_ceil(num_threads);
@@ -9,7 +10,7 @@ pub fn generate_matrix(size: usize, num_threads: usize) -> Vec<Vec<f64>> {
             let mut rng = rand::rng();
             for row in chunk {
                 for val in row.iter_mut() {
-                    *val = rng.random_range(-100.0..100.0);
+                    *val = rng.random_range(-100..100) as f64;
                 }
             }
         }

@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 criterion.workspace = true
 rand.workspace = true
+mpi.workspace = true
 
 [[bench]]
 name = "doolittle_bench"

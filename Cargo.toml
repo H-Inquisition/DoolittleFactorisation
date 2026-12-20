@@ -9,8 +9,10 @@ edition = "2024"
 [dependencies]
 approx.workspace = true
 functionality.workspace = true
+mpi.workspace = true
 
 [workspace.dependencies]
+mpi = "0.8.2"
 rand = "0.10.5"
 criterion = "0.8.2"
 approx = "0.7.0"
