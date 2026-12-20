@@ -2,7 +2,7 @@ use rand::RngExt;
 use std::thread;
 pub fn generate_matrix(size: usize, num_threads: usize) -> Vec<Vec<f64>> {
     let mut matrix = vec![vec![0.0; size]; size];
-    let chunk_size = ((size + num_threads - 1) / num_threads).max(1);
+    let chunk_size = size.div_ceil(num_threads);
 
     thread::scope(|_| {
         for chunk in matrix.chunks_mut(chunk_size) {
@@ -29,9 +29,9 @@ pub fn frobenius_norm(
         return 0.0;
     }
 
-    let chunk_size = (matrix_size + num_threads - 1) / num_threads;
+    let chunk_size = matrix_size.div_ceil(num_threads);
 
-    let partial_sums: Vec<f64> = thread::scope(|s| {
+    let partial_sums = thread::scope(|s| {
         let mut handles = Vec::new();
 
         for (chunk_idx, rows) in (0..matrix_size)
@@ -50,8 +50,7 @@ pub fn frobenius_norm(
                         for k in 0..matrix_size {
                             lu += l_matrix[i][k] * u_matrix[k][j];
                         }
-                        let r = lu - input_matrix[i][j];
-                        local_sum += r * r;
+                        local_sum += (lu - input_matrix[i][j]).powi(2);
                     }
                 }
                 local_sum
@@ -61,7 +60,7 @@ pub fn frobenius_norm(
         handles
             .into_iter()
             .map(|h| h.join().expect("Associated thread does not call panic."))
-            .collect()
+            .collect::<Vec<f64>>()
     });
     partial_sums.into_iter().sum::<f64>().sqrt()
 }
