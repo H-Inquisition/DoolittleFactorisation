@@ -1,37 +1,44 @@
+#include "cli.hpp"
 #include "lu.hpp"
 #include "matrix.hpp"
 
-#include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <vector>
 
+/// Times the sequential factorisation and reports the Frobenius residual.
+/// @param argc Argument count including the program name. Must be 2.
+/// @param argv Program name in argv[0] and positive matrix dimension in argv[1].
+/// @return 0 for a finite residual norm, or 1 for invalid arguments,
+///         factorisation failure or a non-finite result.
 int main(int argc, char** argv) {
-  if (argc != 3) {
-    std::fprintf(stderr, "Usage: %s N SEED\n", argv[0]);
+  if (argc != 2) {
+    std::fprintf(stderr, "Usage: %s N\n", argv[0]);
     return 1;
   }
 
-  size_t n = 0;
-  unsigned seed = 0;
-  const char* n_end = argv[1] + std::strlen(argv[1]);
-  const char* seed_end = argv[2] + std::strlen(argv[2]);
-  auto dim = std::from_chars(argv[1], n_end, n);
-  auto rng = std::from_chars(argv[2], seed_end, seed);
-  if (dim.ec != std::errc{} || dim.ptr != n_end ||
-      rng.ec != std::errc{} || rng.ptr != seed_end ||
-      n == 0 || n > std::vector<double>().max_size() / n) {
-    std::fprintf(stderr, "Invalid matrix size or seed\n");
+  const size_t n = parse_positive(argv[1]);
+  if (!valid_dimension(n)) {
+    std::fprintf(stderr, "Invalid matrix size\n");
     return 1;
   }
 
   std::vector<double> a(n * n), l(n * n), u(n * n);
   generate(a, seed);
-  if (sequential(a, l, u, n) != 0) {
-    std::fprintf(stderr, "Zero pivot during factorisation\n");
+
+  const auto start = std::chrono::steady_clock::now();
+  int status = sequential(a, l, u, n);
+  const auto end = std::chrono::steady_clock::now();
+
+  if (status != 0) {
+    std::fprintf(stderr, "%s\n", status == 1 ? "Zero pivot during factorisation"
+                                           : "Invalid matrix dimensions");
     return 1;
   }
+
+  const std::chrono::duration<double> elapsed = end - start;
+  std::printf("Factorisation time: %.9f s\n", elapsed.count());
 
   double error = residual(a, l, u, n);
   std::printf("Frobenius residual: %.17g\n", error);
