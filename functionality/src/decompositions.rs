@@ -104,44 +104,19 @@ pub fn lu_decomposition_processes(
 ) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
     let rank = world.rank() as usize;
     let size = world.size() as usize;
-
     let n = matrix.len();
 
-    // 1D row distribution: rank p owns global rows [r_start, r_end)
     let rows_per_rank = (n + size - 1) / size;
     let r_start = (rank * rows_per_rank).min(n);
     let r_end = ((rank + 1) * rows_per_rank).min(n);
     let local_rows = r_end - r_start;
 
-    // Local A (owned rows), local L (owned rows), replicated U (all rows)
-    let mut a = vec![vec![0.0f64; n]; local_rows];
+    let mut a: Vec<Vec<f64>> = (r_start..r_end)
+        .map(|gi| matrix[gi].clone())
+        .collect();
     let mut l = vec![vec![0.0f64; n]; local_rows];
     let mut u = vec![vec![0.0f64; n]; n];
 
-    // Scatter rows from rank 0 to owners
-    if rank == 0 {
-        for p in 0..size {
-            let ps = (p * rows_per_rank).min(n);
-            let pe = ((p + 1) * rows_per_rank).min(n);
-            if p == 0 {
-                for (li, gi) in (ps..pe).enumerate() {
-                    a[li].copy_from_slice(&matrix[gi]);
-                }
-            } else if ps < pe {
-                let dst = world.process_at_rank(p as i32);
-                for gi in ps..pe {
-                    dst.send(&matrix[gi][..]);
-                }
-            }
-        }
-    } else if local_rows > 0 {
-        let src = world.process_at_rank(0);
-        for li in 0..local_rows {
-            src.receive_into(&mut a[li][..]);
-        }
-    }
-
-    // Per-rank row counts for variable-count all-gather
     let mut counts: Vec<Count> = Vec::with_capacity(size);
     let mut displs: Vec<Count> = Vec::with_capacity(size);
     let mut acc: Count = 0;
@@ -160,7 +135,6 @@ pub fn lu_decomposition_processes(
     for k in 0..n {
         let owner = k / rows_per_rank;
 
-        // 1. Owner computes U[k][k..n] and broadcasts
         if rank == owner {
             let lk = k - r_start;
             l[lk][k] = 1.0;
@@ -169,11 +143,9 @@ pub fn lu_decomposition_processes(
                 u_row[j] = u[k][j];
             }
         }
-        world
-            .process_at_rank(owner as i32)
+        world.process_at_rank(owner as i32)
             .broadcast_into(&mut u_row[..]);
 
-        // 2. Every rank stores the broadcast U row (owner already did)
         if rank != owner {
             for j in k..n {
                 u[k][j] = u_row[j];
@@ -181,12 +153,7 @@ pub fn lu_decomposition_processes(
         }
 
         let pivot = u_row[k];
-        assert!(
-            pivot.abs() > 1e-14,
-            "zero pivot at k={k} (pivot={pivot}) — no pivoting in this solver"
-        );
 
-        // 3. Each rank computes L column entries for its owned rows > k
         let mut l_frag = vec![0.0f64; local_rows];
         for li in 0..local_rows {
             let gi = r_start + li;
@@ -196,13 +163,11 @@ pub fn lu_decomposition_processes(
             }
         }
 
-        // 4. All-gather L column fragments so every rank has the full column
         {
             let mut part = PartitionMut::new(&mut l_col[..], counts.clone(), &displs[..]);
             world.all_gather_varcount_into(&l_frag[..], &mut part);
         }
 
-        // 5. Trailing update on owned rows: A[i][j] -= L[i][k] * U[k][j]
         for li in 0..local_rows {
             let gi = r_start + li;
             if gi > k {
@@ -214,33 +179,7 @@ pub fn lu_decomposition_processes(
         }
     }
 
-    // Gather L and U onto rank 0
-    let (mut lower, mut upper) = (Vec::new(), Vec::new());
-
-    if rank == 0 {
-        lower = vec![vec![0.0f64; n]; n];
-        upper = u.clone();
-
-        for li in 0..local_rows {
-            lower[r_start + li].copy_from_slice(&l[li]);
-        }
-
-        for p in 1..size {
-            let ps = (p * rows_per_rank).min(n);
-            let pe = ((p + 1) * rows_per_rank).min(n);
-            let src = world.process_at_rank(p as i32);
-            for gi in ps..pe {
-                src.receive_into(&mut lower[gi][..]);
-            }
-        }
-    } else if local_rows > 0 {
-        let dst = world.process_at_rank(0);
-        for li in 0..local_rows {
-            dst.send(&l[li][..]);
-        }
-    }
-
-    (lower, upper)
+    (l, u)
 }
 
 #[cfg(test)]

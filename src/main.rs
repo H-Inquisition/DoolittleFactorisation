@@ -6,7 +6,7 @@ use mpi::topology::SimpleCommunicator;
 use mpi::traits::{Communicator, Root};
 
 const MATRIX_SIZE: usize = 2000;
-const EPSILON: f64 = 1e-5;
+const EPSILON: f64 = 1e-6;
 
 fn main() {
     let universe = mpi::initialize().unwrap();
