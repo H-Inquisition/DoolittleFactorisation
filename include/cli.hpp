@@ -2,14 +2,15 @@
 
 #include <stddef.h>
 
-inline constexpr unsigned seed = 51;
+/// Derives a seed from the current system clock.
+unsigned matrix_seed();
 
 /// Parses a positive decimal integer.
-/// @param text Command-line argument.
-/// @return The parsed value, or zero for invalid input.
-size_t parse_positive(const char* text);
+/// @param arg Command-line argument.
+/// @return The parsed integer, or zero for invalid input.
+size_t parse_positive(const char* arg);
 
 /// Checks whether a square matrix fits within the vector size limit.
-/// @param n Matrix dimension.
+/// @param dim Matrix dimension.
 /// @return True for positive dimensions whose square fits.
-bool valid_dimension(size_t n);
+bool valid_dimension(size_t dim);

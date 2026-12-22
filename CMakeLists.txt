@@ -20,3 +20,8 @@ target_link_libraries(lu PUBLIC Threads::Threads)
 add_executable(threads src/threads_main.cpp)
 target_link_libraries(threads PRIVATE lu)
 target_compile_options(threads PRIVATE -Wall -Wextra)
+
+target_sources(lu PRIVATE src/processes.cpp)
+add_executable(processes src/processes_main.cpp)
+target_link_libraries(processes PRIVATE lu)
+target_compile_options(processes PRIVATE -Wall -Wextra)

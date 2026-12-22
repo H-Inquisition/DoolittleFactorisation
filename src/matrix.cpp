@@ -1,32 +1,39 @@
 #include "matrix.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <random>
 
-void generate(std::span<double> a, unsigned seed) {
-  std::mt19937 engine(seed);
-  std::uniform_real_distribution<double> distribution(-100.0, 100.0);
+std::vector<double> generate(size_t dim, unsigned seed) {
+  std::vector<double> A(dim * dim);
+  std::mt19937 rng(seed);
+  std::uniform_real_distribution<double> dist(-100.0, 100.0);
 
-  for (double& value : a) {
-    value = distribution(engine);
+  for (double& entry : A) {
+    entry = dist(rng);
   }
+  return A;
 }
 
-double residual(std::span<const double> a, std::span<const double> l,
-                std::span<const double> u, size_t n) {
-  long double sum = 0.0L;
+double residual(std::span<const double> A,
+                std::span<const double> L,
+                std::span<const double> U,
+                size_t dim) {
+  double squared_error = 0.0;
 
-  for (size_t i = 0; i < n; ++i) {
-    for (size_t j = 0; j < n; ++j) {
-      long double product = 0.0L;
-      for (size_t k = 0; k < n; ++k) {
-        product += static_cast<long double>(l[i * n + k]) * u[k * n + j];
+  for (size_t row = 0; row < dim; ++row) {
+    for (size_t col = 0; col < dim; ++col) {
+      double dot = 0.0;
+      // Beyond this index either L[row, inner] or U[inner, col] is zero.
+      const size_t last = std::min(row, col);
+      for (size_t inner = 0; inner <= last; ++inner) {
+        dot += L[row * dim + inner] * U[inner * dim + col];
       }
 
-      long double difference = product - a[i * n + j];
-      sum += difference * difference;
+      const double diff = dot - A[row * dim + col];
+      squared_error += diff * diff;
     }
   }
 
-  return std::sqrt(sum);
+  return std::sqrt(squared_error);
 }

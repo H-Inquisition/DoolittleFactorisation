@@ -1,86 +1,94 @@
 #include "lu.hpp"
 
 #include <barrier>
+#include <chrono>
 #include <climits>
-#include <functional>
+#include <exception>
 #include <latch>
-#include <system_error>
+#include <semaphore>
 #include <thread>
 #include <vector>
 
 namespace {
 
-struct SharedData {
-  std::span<const double> a;
-  std::span<double> l;
-  std::span<double> u;
-  size_t n;
-  size_t num_threads;
-  std::barrier<> barrier{static_cast<std::ptrdiff_t>(num_threads)};
-  std::latch start{1};
-  bool ready = false;
-  int pivot_status = 0;
+struct SharedData;
+
+struct NextPivot {
+  SharedData& shared;
+  void operator()() const noexcept;
 };
 
-/// Computes the entries assigned to one thread in every step.
-/// @param data Matrices and synchronization state shared by all threads.
-/// @param thread_id Thread index from 0 to num_threads - 1. Thread 0 computes the pivot.
-/// @return No value. Writes entries to L and U and records the pivot status.
-void factorize_partition(SharedData& data, size_t thread_id) {
-  // A partial group must never enter a barrier that expects the full group.
-  data.start.wait();
-  if (!data.ready) {
-    return;
+struct SharedData {
+  std::span<const double> A;
+  std::span<double> L;
+  std::span<double> U;
+  size_t dim;
+  size_t thread_count;
+  size_t pivot_idx = 0;
+  int status = 0;
+  std::counting_semaphore<> ready{0};
+  std::latch start{1};
+  std::barrier<NextPivot> step_barrier{
+      static_cast<std::ptrdiff_t>(thread_count), NextPivot{*this}};
+};
+
+// The barrier runs this once after all workers finish the current step.
+void NextPivot::operator()() const noexcept {
+  ++shared.pivot_idx;
+  shared.status = compute_pivot(shared.A, shared.L, shared.U,
+                                shared.dim, shared.pivot_idx);
+}
+
+void worker(SharedData* shared, size_t idx) {
+  if (idx != 0) {
+    shared->ready.release();
+    shared->start.wait();
   }
 
-  for (size_t k = 0; k < data.n; ++k) {
-    if (thread_id == 0) {
-      data.pivot_status = pivot(data.a, data.l, data.u, data.n, k);
-    }
-
-    // Everyone needs the pivot and must agree on whether to continue.
-    data.barrier.arrive_and_wait();
-    if (data.pivot_status != 0) {
-      break;
-    }
-
-    for (size_t j = k + 1 + thread_id; j < data.n; j += data.num_threads) {
-      compute_row_and_column_entries(data.a, data.l, data.u, data.n, k, j);
-    }
-
-    // Even idle workers must wait before the next pivot can be computed.
-    data.barrier.arrive_and_wait();
+  while (shared->status == 0 && shared->pivot_idx + 1 < shared->dim) {
+    compute_partition(shared->A, shared->L, shared->U, shared->dim,
+                      shared->pivot_idx, idx, shared->thread_count);
+    shared->step_barrier.arrive_and_wait();
   }
 }
 
 } // namespace
 
-int threaded(std::span<const double> a, std::span<double> l,
-             std::span<double> u, size_t n, size_t num_threads) {
-  if (num_threads == 0 || num_threads >= INT_MAX || n == 0 || n > a.size() / n ||
-      a.size() != n * n || l.size() != a.size() || u.size() != a.size()) {
+int threaded(std::span<const double> A,
+             std::span<double> L, std::span<double> U,
+             size_t dim, size_t thread_count) {
+  if (thread_count == 0 || thread_count >= INT_MAX ||
+      dim == 0 || dim > A.size() / dim ||
+      A.size() != dim * dim ||
+      L.size() != A.size() || U.size() != A.size()) {
     return 2;
   }
 
-  SharedData shared{a, l, u, n, num_threads};
-  std::vector<std::thread> threads;
-  threads.reserve(num_threads - 1);
+  SharedData shared{A, L, U, dim, thread_count};
+  std::vector<std::jthread> workers;
   try {
-    for (size_t thread_id = 1; thread_id < num_threads; ++thread_id) {
-      threads.emplace_back(factorize_partition, std::ref(shared), thread_id);
+    // Allocate before starting any thread that will wait on the latch.
+    workers.reserve(thread_count - 1);
+    for (size_t idx = 1; idx < thread_count; ++idx) {
+      workers.push_back(std::jthread(worker, &shared, idx));
     }
-    shared.ready = true;
-  } catch (const std::system_error&) {
-    // Release and join the workers that started successfully.
-    shared.ready = false;
+  } catch (const std::exception&) {
+    shared.status = 3;
   }
 
+  // Wait for one signal per worker, with a single deadline for the group.
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  for (size_t idx = 0; idx < workers.size() && shared.status == 0; ++idx) {
+    if (!shared.ready.try_acquire_until(deadline)) {
+      shared.status = 4;
+    }
+  }
+
+  if (shared.status == 0) {
+    shared.status = compute_pivot(A, L, U, dim, 0);
+  }
   shared.start.count_down();
-  if (shared.ready) {
-    factorize_partition(shared, 0);
-  }
-  for (auto& thread : threads) {
-    thread.join();
-  }
-  return shared.ready ? shared.pivot_status : 3;
+  worker(&shared, 0);
+  return shared.status;
 }
