@@ -1,21 +1,18 @@
-use rand::RngExt;
+use rand::rngs::StdRng;
+use rand::{RngExt, SeedableRng};
 use std::thread;
 
-pub fn generate_matrix(size: usize, num_threads: usize) -> Vec<Vec<f64>> {
+const SEED: u64 = 12;
+
+pub fn generate_matrix(size: usize) -> Vec<Vec<f64>> {
+    // Seeduję żeby wyniki były powtarzalne
+    let mut rng = StdRng::seed_from_u64(SEED);
     let mut matrix = vec![vec![0.0; size]; size];
-    let chunk_size = size.div_ceil(num_threads);
-
-    thread::scope(|_| {
-        for chunk in matrix.chunks_mut(chunk_size) {
-            let mut rng = rand::rng();
-            for row in chunk {
-                for val in row.iter_mut() {
-                    *val = rng.random_range(-100..100) as f64;
-                }
-            }
+    for row in matrix.iter_mut() {
+        for val in row.iter_mut() {
+            *val = rng.random_range(-100.0..100.0);
         }
-    });
-
+    }
     matrix
 }
 

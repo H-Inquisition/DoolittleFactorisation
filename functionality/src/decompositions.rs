@@ -1,8 +1,6 @@
-use std::thread;
-use mpi::traits::*;
-use mpi::datatype::PartitionMut;
-use mpi::Count;
 use mpi::topology::SimpleCommunicator;
+use mpi::traits::*;
+use std::thread;
 
 pub fn lu_decomposition_sequential(matrix: &[Vec<f64>]) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
     let matrix_size = matrix.len();
@@ -100,37 +98,22 @@ pub fn lu_decomposition_threads(
 
 pub fn lu_decomposition_processes(
     matrix: &[Vec<f64>],
-    world: SimpleCommunicator,
+    world: &SimpleCommunicator,
 ) -> (Vec<Vec<f64>>, Vec<Vec<f64>>) {
     let rank = world.rank() as usize;
     let size = world.size() as usize;
     let n = matrix.len();
 
-    let rows_per_rank = (n + size - 1) / size;
+    let rows_per_rank = n.div_ceil(size);
     let r_start = (rank * rows_per_rank).min(n);
     let r_end = ((rank + 1) * rows_per_rank).min(n);
     let local_rows = r_end - r_start;
 
-    let mut a: Vec<Vec<f64>> = (r_start..r_end)
-        .map(|gi| matrix[gi].clone())
-        .collect();
+    let mut a: Vec<Vec<f64>> = (r_start..r_end).map(|gi| matrix[gi].clone()).collect();
     let mut l = vec![vec![0.0f64; n]; local_rows];
     let mut u = vec![vec![0.0f64; n]; n];
 
-    let mut counts: Vec<Count> = Vec::with_capacity(size);
-    let mut displs: Vec<Count> = Vec::with_capacity(size);
-    let mut acc: Count = 0;
-    for p in 0..size {
-        let ps = (p * rows_per_rank).min(n);
-        let pe = ((p + 1) * rows_per_rank).min(n);
-        let c = (pe - ps) as Count;
-        counts.push(c);
-        displs.push(acc);
-        acc += c;
-    }
-
     let mut u_row = vec![0.0f64; n];
-    let mut l_col = vec![0.0f64; n];
 
     for k in 0..n {
         let owner = k / rows_per_rank;
@@ -143,8 +126,9 @@ pub fn lu_decomposition_processes(
                 u_row[j] = u[k][j];
             }
         }
-        world.process_at_rank(owner as i32)
-            .broadcast_into(&mut u_row[..]);
+        world
+            .process_at_rank(owner as i32)
+            .broadcast_into(&mut u_row[k..]);
 
         if rank != owner {
             for j in k..n {
@@ -154,24 +138,11 @@ pub fn lu_decomposition_processes(
 
         let pivot = u_row[k];
 
-        let mut l_frag = vec![0.0f64; local_rows];
         for li in 0..local_rows {
             let gi = r_start + li;
             if gi > k {
-                l[li][k] = a[li][k] / pivot;
-                l_frag[li] = l[li][k];
-            }
-        }
-
-        {
-            let mut part = PartitionMut::new(&mut l_col[..], counts.clone(), &displs[..]);
-            world.all_gather_varcount_into(&l_frag[..], &mut part);
-        }
-
-        for li in 0..local_rows {
-            let gi = r_start + li;
-            if gi > k {
-                let lik = l_col[gi];
+                let lik = a[li][k] / pivot;
+                l[li][k] = lik;
                 for j in k + 1..n {
                     a[li][j] -= lik * u_row[j];
                 }
@@ -179,12 +150,38 @@ pub fn lu_decomposition_processes(
         }
     }
 
+    gather_rows(&mut l, n, rows_per_rank, world);
+
     (l, u)
+}
+
+fn gather_rows(
+    rows: &mut Vec<Vec<f64>>,
+    n: usize,
+    rows_per_rank: usize,
+    world: &SimpleCommunicator,
+) {
+    if world.rank() == 0 {
+        for gi in rows.len()..n {
+            let owner = gi / rows_per_rank;
+            let mut row = vec![0.0f64; n];
+            world
+                .process_at_rank(owner as i32)
+                .receive_into(&mut row[..]);
+            rows.push(row);
+        }
+    } else {
+        for row in rows.iter() {
+            world.process_at_rank(0).send(&row[..]);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::decompositions::{lu_decomposition_processes, lu_decomposition_sequential, lu_decomposition_threads};
+    use crate::decompositions::{
+        lu_decomposition_processes, lu_decomposition_sequential, lu_decomposition_threads,
+    };
 
     #[test]
     fn lu_decomposition_sequential_for_3_by_3_matrix() {
@@ -252,7 +249,8 @@ mod tests {
 
         let universe = mpi::initialize().unwrap();
         let world = universe.world();
-        let (actual_lower_matrix, actual_upper_matrix) = lu_decomposition_processes(&input_matrix, world);
+        let (actual_lower_matrix, actual_upper_matrix) =
+            lu_decomposition_processes(&input_matrix, &world);
         assert_eq!(actual_lower_matrix, expected_lower_matrix);
         assert_eq!(actual_upper_matrix, expected_upper_matrix);
     }
