@@ -87,7 +87,7 @@ fn report(
     if let Some(p) = p {
         match version {
             "mpi" => println!("Number of processes: {p}"),
-            "thread" => println!("Number of threads: {p}"),
+            "threads" => println!("Number of threads: {p}"),
             "seq" => {},
             _ => usage_error(),
         };
