@@ -1,0 +1,16 @@
+[workspace]
+members = ["functionality"]
+
+[package]
+name = "DoolittleFactorisation"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+functionality.workspace = true
+mpi.workspace = true
+
+[workspace.dependencies]
+mpi = "0.8.2"
+rand = "0.10.5"
+functionality = { path = "functionality" }
