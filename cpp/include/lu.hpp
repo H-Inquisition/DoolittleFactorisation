@@ -61,17 +61,3 @@ void compute_partition(std::span<const double> A,
 int threaded(std::span<const double> A,
              std::span<double> L, std::span<double> U,
              size_t dim, size_t thread_count);
-
-/// Factorises A using a fixed group of processes, including the parent.
-/// @pre Call from a single-threaded process. Matrix layout and initialisation
-/// follow sequential(). L and U must use MAP_SHARED for multiple processes.
-/// @param[in] A Original matrix, inherited read-only by the children.
-/// @param[out] L Unit lower triangular factor.
-/// @param[out] U Upper triangular factor.
-/// @param dim Dimension of each square matrix.
-/// @param process_count Total process count, including the parent.
-/// @return 0 on success, 1 for a zero divisor, 2 for invalid arguments,
-///         or 3 for a process or pipe failure.
-int processes(std::span<const double> A,
-              std::span<double> L, std::span<double> U,
-              size_t dim, size_t process_count);
