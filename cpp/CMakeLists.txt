@@ -21,6 +21,11 @@ add_executable(threads src/threads_main.cpp)
 target_link_libraries(threads PRIVATE lu)
 target_compile_options(threads PRIVATE -Wall -Wextra)
 
+target_sources(lu PRIVATE src/processes.cpp)
+add_executable(processes src/processes_main.cpp)
+target_link_libraries(processes PRIVATE lu)
+target_compile_options(processes PRIVATE -Wall -Wextra)
+
 find_package(MPI REQUIRED COMPONENTS CXX)
 add_library(lu_mpi STATIC src/lu_mpi.cpp)
 target_include_directories(lu_mpi PUBLIC include)
