@@ -5,16 +5,14 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <string_view>
 #include <vector>
 
-/// Times the sequential factorisation and reports the Frobenius residual.
-/// @param argc Argument count including the program name. Must be 2.
-/// @param argv Program name and positive matrix dimension.
-/// @return 0 for a finite residual norm, or 1 for invalid arguments,
-///         factorisation failure or a non-finite result.
+/// Times sequential factorisation and optionally checks the Frobenius residual.
 int main(int argc, char** argv) {
-  if (argc != 2) {
-    std::fprintf(stderr, "Usage: %s N\n", argv[0]);
+  const bool check_residual = argc == 3 && std::string_view(argv[2]) == "--frobenius";
+  if (argc != 2 && !check_residual) {
+    std::fprintf(stderr, "Usage: %s N [--frobenius]\n", argv[0]);
     return 1;
   }
 
@@ -42,7 +40,11 @@ int main(int argc, char** argv) {
   const std::chrono::duration<double> elapsed = end - start;
   std::printf("Factorisation time: %.5f s\n", elapsed.count());
 
-  double residual_norm = residual(A, L, U, dim);
+  if (!check_residual) {
+    return 0;
+  }
+
+  const double residual_norm = residual(A, L, U, dim);
   std::printf("Frobenius residual: %.5e\n", residual_norm);
   return std::isfinite(residual_norm) ? 0 : 1;
 }
