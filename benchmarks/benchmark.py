@@ -44,7 +44,8 @@ def load_config(path):
 def command(method, size, workers):
     args = [str(BUILD / method), str(size)]
     if method == "mpi":
-        return ["mpirun", "-n", str(workers), *args]
+        # Open MPI counts physical cores by default. Allow one rank per logical CPU.
+        return ["mpirun", "--use-hwthread-cpus", "-n", str(workers), *args]
     if method != "sequential":
         args.append(str(workers))
     return args
