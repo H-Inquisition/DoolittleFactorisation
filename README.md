@@ -7,12 +7,14 @@ PNG graphs automatically.
 
 Run all commands from the **repository root** in a Unix-like shell.
 
-## Build and run
+## Prerequisites
 
-Install CMake 3.20+, a C++20 compiler and standard library, and Open MPI
-with its development files and `mpirun`. The build requires Open MPI even
-if you only plan to run the sequential executable. Python is optional for
-direct C++ runs.
+- **C++ executables** require CMake 3.20+, a C++20 compiler and standard
+  library, and Open MPI with its development files and `mpirun`. The build
+  requires Open MPI even if you only plan to run the sequential executable.
+- **Benchmarks and graphs** also require Python 3.10+ and Matplotlib.
+
+## Build and run
 
 Build all four executables in Release mode and time a 256 × 256 matrix.
 
@@ -45,19 +47,15 @@ arguments. Matrix generation and verification are excluded from the timer.
 
 ## Run benchmarks
 
-Build the C++ executables first. The runner needs Python 3.10+ and Matplotlib.
-Choose one setup below.
+Build the C++ executables first with `./rebuild.sh`.
 
-**With uv**, run the following command to load the dependencies declared in
-the script and see all available flags.
+### Set up Python
 
-```sh
-uv run benchmarks/benchmark.py --help
-```
+If your Python environment already has Matplotlib 3.8 or later in the 3.x
+series, skip to [the small comparison](#try-a-small-comparison).
 
-**With Python and pip**, create a virtual environment and activate it in
-your current shell. On Debian or Ubuntu, install `python3-venv` if the
-`venv` command reports that `ensurepip` is missing.
+Otherwise, create a virtual environment and install Matplotlib with pip.
+On Debian or Ubuntu, you may need to install `python3-venv` first.
 
 ```sh
 python3 -m venv build/venv
@@ -66,32 +64,13 @@ python3 -m pip install 'matplotlib>=3.8,<4'
 python3 benchmarks/benchmark.py --help
 ```
 
-With the virtual environment active, replace `uv run` with `python3` in
-the examples below.
+In each new shell, run `. build/venv/bin/activate` to reuse this environment.
 
-### Try a small comparison
+### Example of benchmark usage
 
-Copy this entire block to run sequential and threaded LU at two matrix
-sizes with three repetitions each. It creates a fresh directory, writes both
-configs there and lists the resulting graphs. The bundled configs stay unchanged.
 
 ```sh
-mkdir -p benchmarks/results
-out=$(mktemp -d benchmarks/results/quick.XXXXXX)
-cat > "$out/baseline.json" <<'JSON'
-{
-    "matrix_sizes": [256, 512],
-    "runs_per_size": 3
-}
-JSON
-cat > "$out/parallel.json" <<'JSON'
-{
-    "matrix_sizes": [256, 512],
-    "workers": [1, 2],
-    "runs_per_size": 3
-}
-JSON
-uv run benchmarks/benchmark.py \
+python3 benchmarks/benchmark.py \
     --sequential "$out/baseline.json" \
     --threads "$out/parallel.json" \
     --output "$out"
@@ -111,7 +90,7 @@ If you omit `--output`, results go to `benchmarks/results/`.
 **One method** — measure threads at every configured worker count.
 
 ```sh
-uv run benchmarks/benchmark.py \
+python3 benchmarks/benchmark.py \
     --threads benchmarks/configs/parallel.json \
     --output benchmarks/results/threads-only
 ```
@@ -120,7 +99,7 @@ uv run benchmarks/benchmark.py \
 sequential baseline. Both parallel methods use the same config.
 
 ```sh
-uv run benchmarks/benchmark.py \
+python3 benchmarks/benchmark.py \
     --sequential benchmarks/configs/baseline.json \
     --threads benchmarks/configs/parallel.json \
     --processes benchmarks/configs/parallel.json \
@@ -130,7 +109,7 @@ uv run benchmarks/benchmark.py \
 **MPI with a baseline** — the runner launches `mpirun` for each rank count.
 
 ```sh
-uv run benchmarks/benchmark.py \
+python3 benchmarks/benchmark.py \
     --sequential benchmarks/configs/baseline.json \
     --mpi benchmarks/configs/parallel.json \
     --output benchmarks/results/mpi-comparison
@@ -139,7 +118,7 @@ uv run benchmarks/benchmark.py \
 **Full benchmark** — run sequential, threads, processes and MPI in that order.
 
 ```sh
-uv run benchmarks/benchmark.py --full --output benchmarks/results/full
+python3 benchmarks/benchmark.py --full --output benchmarks/results/full
 ```
 
 The bundled configs cover 16 dimensions from 100 to 1600 in steps of 100,
