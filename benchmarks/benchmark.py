@@ -23,24 +23,23 @@ else:
 
 HERE = Path(__file__).resolve().parent
 BUILD = HERE.parent / "build"
-METHODS = ("sequential", "threads", "processes", "mpi")
+METHODS = {
+    "sequential": "Benchmark sequential factorisation",
+    "threads": "Benchmark multithreaded factorisation",
+    "processes": "Benchmark local processes using shared memory",
+    "mpi": "Benchmark MPI processes with mpirun",
+}
 
 
-def load_config(path):
+def load_config(path, method):
     config = json.loads(path.read_text())
-    method = path.stem
-    if method not in METHODS:
-        # Keep supporting custom names for sequential configs.
-        if isinstance(config, dict) and "workers" in config:
-            raise ValueError(
-                "Name the parallel config threads.json, processes.json or mpi.json"
-            )
-        method = "sequential"
+    if not isinstance(config, dict):
+        raise ValueError(f"{path} must contain a JSON object")
     fields = {"matrix_sizes", "runs_per_size"}
     if method != "sequential":
         fields.add("workers")
-    if not isinstance(config, dict) or config.keys() != fields:
-        raise ValueError(f"{method} requires exactly {sorted(fields)}")
+    if config.keys() != fields:
+        raise ValueError(f"{path} requires exactly {sorted(fields)} for {method}")
     workers = config.get("workers", [1])
     if (
         not isinstance(workers, list)
@@ -57,7 +56,7 @@ def load_config(path):
         raise ValueError("matrix_sizes must be a nonempty list of positive integers")
     if type(runs) is not int or runs <= 0:
         raise ValueError("runs_per_size must be a positive integer")
-    return method, sizes, runs, workers
+    return sizes, runs, workers
 
 
 def command(method, size, workers, seed):
@@ -152,50 +151,67 @@ def benchmark(method, sizes, workers, seeds, output):
 
 
 def run_benchmarks(paths, output):
-    configs = [load_config(path) for path in paths]
-    seen = set()
-    for method, *_ in configs:
-        if method in seen:
-            raise ValueError(
-                f"Multiple configs for {method} would overwrite the same results"
-            )
-        seen.add(method)
+    configs = {method: load_config(path, method) for method, path in paths.items()}
+    for method in configs:
         executable = BUILD / method
         if not executable.is_file():
             raise FileNotFoundError(f"Build {executable} first with ./rebuild.sh")
 
-    max_runs = max(runs for _, _, runs, _ in configs)
+    max_runs = max(runs for _, runs, _ in configs.values())
     seeds = random.sample(range(2**32), max_runs)
     output.mkdir(parents=True, exist_ok=True)
-    for method, sizes, runs, workers in configs:
+    for method, (sizes, runs, workers) in configs.items():
         benchmark(method, sizes, workers, seeds[:runs], output)
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "configs",
-        type=Path,
-        nargs="*",
-        metavar="CONFIG",
-        help="One JSON config per method",
-    )
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    for method, description in METHODS.items():
+        parser.add_argument(
+            f"--{method}",
+            type=Path,
+            action="append",
+            default=[],
+            metavar="CONFIG",
+            help=description,
+        )
     parser.add_argument(
         "--full",
         action="store_true",
-        help="Run all parallelization methods with shared seeds",
+        help="Run all four methods with baseline.json and parallel.json",
     )
-    parser.add_argument("--output", type=Path, default=HERE / "results")
-    args = parser.parse_intermixed_args()
-    if args.full and args.configs:
-        parser.error("--full cannot be combined with config paths")
-    if not args.full and not args.configs:
-        parser.error("provide at least one config path or --full")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=HERE / "results",
+        metavar="DIRECTORY",
+        help="Save CSVs and PNG graphs here (defaults to benchmarks/results)",
+    )
+    args = parser.parse_args()
 
-    paths = args.configs
+    # Run the baseline before any parallel plots, regardless of flag order.
+    paths = {}
+    for method in METHODS:
+        selected = getattr(args, method)
+        if len(selected) > 1:
+            parser.error(f"--{method} can only be specified once")
+        if selected:
+            paths[method] = selected[0]
+
     if args.full:
-        paths = [HERE / "configs" / f"{method}.json" for method in METHODS]
+        if paths:
+            parser.error("--full cannot be combined with individual method flags")
+        for method in METHODS:
+            filename = "baseline.json" if method == "sequential" else "parallel.json"
+            paths[method] = HERE / "configs" / filename
+    elif not paths:
+        parser.error("choose at least one method or --full")
+
     try:
         run_benchmarks(paths, args.output)
     except (OSError, ValueError, RuntimeError, ImportError) as error:
         parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()
