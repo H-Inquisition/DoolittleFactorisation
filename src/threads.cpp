@@ -65,12 +65,12 @@ int threaded(std::span<const double> A,
   }
 
   SharedData shared{A, L, U, dim, thread_count};
-  std::vector<std::jthread> workers;
+  std::vector<std::thread> workers;
   try {
     // Allocate before starting any thread that will wait on the latch.
     workers.reserve(thread_count - 1);
     for (size_t idx = 1; idx < thread_count; ++idx) {
-      workers.push_back(std::jthread(worker, &shared, idx));
+      workers.emplace_back(worker, &shared, idx);
     }
   } catch (const std::exception&) {
     shared.status = 3;
@@ -90,5 +90,8 @@ int threaded(std::span<const double> A,
   }
   shared.start.count_down();
   worker(&shared, 0);
+  for (auto& thread : workers) {
+    thread.join();
+  }
   return shared.status;
 }
