@@ -2,15 +2,18 @@
 # requires-python = ">=3.10"
 # dependencies = ["matplotlib>=3.8,<4"]
 # ///
-"""Benchmark the C++ LU executables and generate plots from the measured timings."""
+"""Benchmark the C++ LU executables and automatically save PNG graphs."""
 
 import argparse
 import csv
 import json
 import math
+import random
 import statistics
 import subprocess
+from contextlib import contextmanager
 from importlib.util import find_spec
+from itertools import product
 from pathlib import Path
 
 if __package__:
@@ -20,16 +23,18 @@ else:
 
 HERE = Path(__file__).resolve().parent
 BUILD = HERE.parent / "build"
-FIRST_SEED = 12
+METHODS = ("sequential", "threads", "processes", "mpi")
 
 
 def load_config(path):
     config = json.loads(path.read_text())
     method = path.stem
-    if method not in {"sequential", "threads", "processes", "mpi"}:
+    if method not in METHODS:
         # Keep supporting custom names for sequential configs.
         if isinstance(config, dict) and "workers" in config:
-            raise ValueError("Name the parallel config threads.json, processes.json or mpi.json")
+            raise ValueError(
+                "Name the parallel config threads.json, processes.json or mpi.json"
+            )
         method = "sequential"
     fields = {"matrix_sizes", "runs_per_size"}
     if method != "sequential":
@@ -37,13 +42,17 @@ def load_config(path):
     if not isinstance(config, dict) or config.keys() != fields:
         raise ValueError(f"{method} requires exactly {sorted(fields)}")
     workers = config.get("workers", [1])
-    if not isinstance(workers, list) or not workers or any(
-        type(w) is not int or w <= 0 for w in workers
+    if (
+        not isinstance(workers, list)
+        or not workers
+        or any(type(w) is not int or w <= 0 for w in workers)
     ):
         raise ValueError("workers must be a nonempty list of positive integers")
     sizes, runs = config["matrix_sizes"], config["runs_per_size"]
-    if not isinstance(sizes, list) or not sizes or any(
-        type(n) is not int or n <= 0 for n in sizes
+    if (
+        not isinstance(sizes, list)
+        or not sizes
+        or any(type(n) is not int or n <= 0 for n in sizes)
     ):
         raise ValueError("matrix_sizes must be a nonempty list of positive integers")
     if type(runs) is not int or runs <= 0:
@@ -63,10 +72,14 @@ def command(method, size, workers, seed):
 
 
 def measure(method, size, workers, seed):
-    result = subprocess.run(command(method, size, workers, seed), capture_output=True, text=True)
+    result = subprocess.run(
+        command(method, size, workers, seed), capture_output=True, text=True
+    )
     if result.returncode:
-        raise RuntimeError(f"{method} N={size} workers={workers} seed={seed} "
-                           f"failed ({result.returncode}) {result.stderr.strip()}")
+        raise RuntimeError(
+            f"{method} N={size} workers={workers} seed={seed} "
+            f"failed ({result.returncode}) {result.stderr.strip()}"
+        )
     try:
         timing, residual = result.stdout.splitlines()
         if not residual.startswith("Frobenius residual: "):
@@ -80,52 +93,109 @@ def measure(method, size, workers, seed):
     return seconds, norm
 
 
-def benchmark(method, sizes, runs, workers, output):
-    executable = BUILD / method
-    if not executable.is_file():
-        raise FileNotFoundError(f"Build {executable} first with ./rebuild.sh")
-    output.mkdir(parents=True, exist_ok=True)
+@contextmanager
+def result_writers(raw_path, summary_path):
+    """Keep completed rows on disk even if a later measurement fails."""
     with (
-        (output / f"{method}_raw.csv").open("w", newline="") as raw,
-        (output / f"{method}_summary.csv").open("w", newline="") as summary,
+        raw_path.open("w", newline="", buffering=1) as raw,
+        summary_path.open("w", newline="", buffering=1) as summary,
     ):
         measurements = csv.writer(raw)
         summaries = csv.writer(summary)
         measurements.writerow(["size", "workers", "run", "time", "residual", "seed"])
         summaries.writerow(["size", "workers", "runs", "mean", "std", "min", "max"])
-        print(f"{method} LU, {runs} runs per configuration, times in seconds")
-        print(f"{'Size':>8} {'Workers':>8} {'Mean':>12} {'Std':>12} {'Min':>12} {'Max':>12}")
-        for size in sizes:
-            for count in workers:
-                times = []
-                for run in range(1, runs + 1):
-                    seed = FIRST_SEED + run - 1
-                    seconds, norm = measure(method, size, count, seed)
-                    measurements.writerow([size, count, run, seconds, norm, seed])
-                    raw.flush()
-                    times.append(seconds)
-                mean = statistics.mean(times)
-                std = statistics.stdev(times) if runs > 1 else None
-                low, high = min(times), max(times)
-                summaries.writerow([size, count, runs, mean, std, low, high])
-                summary.flush()
-                deviation = f"{std:.6f}" if std is not None else "N/A"
-                print(f"{size:8} {count:8} {mean:12.6f} {deviation:>12} {low:12.6f} {high:12.6f}", flush=True)
-    print(f"Saved CSV files in {output}", flush=True)
+        yield measurements, summaries
+
+
+def run_configuration(method, size, workers, seeds, measurements):
+    """Record each repetition immediately and return its timing for the summary."""
+    times = []
+    for run, seed in enumerate(seeds, start=1):
+        seconds, norm = measure(method, size, workers, seed)
+        measurements.writerow([size, workers, run, seconds, norm, seed])
+        times.append(seconds)
+    return times
+
+
+def timing_statistics(times):
+    std = statistics.stdev(times) if len(times) > 1 else None
+    return statistics.mean(times), std, min(times), max(times)
+
+
+def print_header(method, runs):
+    print(f"{method} LU, {runs} runs per configuration, times in seconds")
+    print(
+        f"{'Size':>8} {'Workers':>8} {'Mean':>12} {'Std':>12} {'Min':>12} {'Max':>12}"
+    )
+
+
+def print_summary(size, workers, mean, std, low, high):
+    deviation = f"{std:.6f}" if std is not None else "N/A"
+    print(
+        f"{size:8} {workers:8} {mean:12.6f} {deviation:>12} {low:12.6f} {high:12.6f}",
+        flush=True,
+    )
+
+
+def benchmark(method, sizes, workers, seeds, output):
     raw_path = output / f"{method}_raw.csv"
-    if find_spec("matplotlib") is None:
-        # Keep plain python3 invocations working with uv-managed dependencies.
-        subprocess.run(["uv", "run", HERE / "plot.py", raw_path], check=True)
-    else:
-        generate_plots(raw_path)
+    summary_path = output / f"{method}_summary.csv"
+    with result_writers(raw_path, summary_path) as (measurements, summaries):
+        print_header(method, len(seeds))
+        for size, count in product(sizes, workers):
+            times = run_configuration(method, size, count, seeds, measurements)
+            stats = timing_statistics(times)
+            summaries.writerow([size, count, len(times), *stats])
+            print_summary(size, count, *stats)
+    print(f"Saved CSV files in {output}", flush=True)
+    generate_plots(raw_path)
+
+
+def run_benchmarks(paths, output):
+    configs = [load_config(path) for path in paths]
+    seen = set()
+    for method, *_ in configs:
+        if method in seen:
+            raise ValueError(
+                f"Multiple configs for {method} would overwrite the same results"
+            )
+        seen.add(method)
+        executable = BUILD / method
+        if not executable.is_file():
+            raise FileNotFoundError(f"Build {executable} first with ./rebuild.sh")
+
+    max_runs = max(runs for _, _, runs, _ in configs)
+    seeds = random.sample(range(2**32), max_runs)
+    output.mkdir(parents=True, exist_ok=True)
+    for method, sizes, runs, workers in configs:
+        benchmark(method, sizes, workers, seeds[:runs], output)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("config", type=Path, nargs="?", default=HERE / "configs/sequential.json")
+    parser.add_argument(
+        "configs",
+        type=Path,
+        nargs="*",
+        metavar="CONFIG",
+        help="One JSON config per method",
+    )
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="Run all parallelization methods with shared seeds",
+    )
     parser.add_argument("--output", type=Path, default=HERE / "results")
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()
+    if args.full and args.configs:
+        parser.error("--full cannot be combined with config paths")
+    if not args.full and not args.configs:
+        parser.error("provide at least one config path or --full")
+
+    paths = args.configs
+    if args.full:
+        paths = [HERE / "configs" / f"{method}.json" for method in METHODS]
     try:
-        benchmark(*load_config(args.config), args.output)
-    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+        run_benchmarks(paths, args.output)
+    except (OSError, ValueError, RuntimeError, ImportError) as error:
         parser.error(str(error))

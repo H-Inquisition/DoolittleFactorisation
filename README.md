@@ -12,17 +12,16 @@ apps/                One <method>_main.cpp entry point per executable
 include/             C++ headers
 src/                 LU algorithms, matrix operations and CLI helpers
 benchmarks/
-    benchmark.py     Runner and CSV summaries
-    plot.py          Timing, scalability, speedup and efficiency plots
+    benchmark.py     Command-line runner for measurements, CSVs and PNGs
+    plot.py          Plotting module used by benchmark.py
     configs/         Matrix sizes, worker counts and repetitions
-    results/         Local CSVs and plots, ignored by Git
+    results/         Local CSVs and PNG graphs, ignored by Git
 ```
 
 ## Build
 
 Run from the repository root on a Unix-like system with CMake 3.20+, a C++20
-compiler, Open MPI development files and `mpirun`. Use Python 3.10+ and `uv`
-for the benchmark scripts.
+compiler, Open MPI development files and `mpirun`.
 
 ```sh
 ./rebuild.sh
@@ -52,34 +51,55 @@ To reproduce a matrix and verify its factorisation, run
 
 ## Benchmark and plot
 
+Run `benchmarks/benchmark.py` with Python 3.10+ and Matplotlib. The examples
+use `uv run` to manage dependencies. To use an existing Python environment,
+install Matplotlib with `python3 -m pip install 'matplotlib>=3.8,<4'` and
+replace `uv run` with `python3` in the commands below.
+
+Choose either `--full` or one or more JSON configs. There is no default method.
 Use a fresh output directory for each experiment. Rerunning a method in
-the same directory replaces its CSVs and plots. Run sequential first so
-parallel plots can use the matching baseline.
+the same directory replaces its CSVs and plots.
+
+To compare all methods, use `--full`. The runner reads the
+four files in `benchmarks/configs/` and runs sequential, threads, processes
+and MPI in that order. The sequential results supply the speedup baseline.
 
 ```sh
-out=benchmarks/results/experiment-01
-for method in sequential threads processes mpi; do
-    uv run benchmarks/benchmark.py "benchmarks/configs/$method.json" --output "$out"
-done
+uv run benchmarks/benchmark.py --full --output benchmarks/results/experiment-01
 ```
 
-The benchmark runner explicitly passes both `--frobenius` and `--seed`.
-For each size and worker count, it starts at seed 12 and increments
-it once per repetition. With five runs, every method uses seeds 12 through
-16 in order. To replay a run, pass its raw CSV `seed` value to `--seed`.
+To compare selected methods, list their configs in execution order. Put
+sequential first for automatic speedup and efficiency plots. Each method
+can appear once because its output filenames are fixed.
+
+```sh
+uv run benchmarks/benchmark.py \
+    benchmarks/configs/sequential.json benchmarks/configs/threads.json \
+    --output benchmarks/results/experiment-02
+```
+
+To measure just one method, pass its config.
+
+```sh
+uv run benchmarks/benchmark.py benchmarks/configs/threads.json --output benchmarks/results/threads-only
+```
+
+Each invocation draws a fresh list of distinct random seeds, one per
+repetition. The same repetition uses the same seed across all sizes,
+methods and worker counts in that invocation. Separate invocations draw
+independent lists. The runner passes `--frobenius` and `--seed` to C++.
+To replay a run, pass its raw CSV `seed` value to the executable with `--seed`.
 
 The C++ timer excludes matrix generation and the Frobenius residual check.
 Raw CSVs record the size, worker count, run number, time in seconds, residual
 and seed. Summaries contain the mean, sample standard deviation, minimum and
 maximum. Timing variation includes both input differences and execution noise.
 
-The runner saves PDF and PNG plots with linear axes. Timing error bars show
-one sample standard deviation when at least two measurements are available.
+The runner automatically saves PNG graphs in the output directory after
+each method finishes. You can share the PNGs alone. The CSVs stay available
+locally for analysis.
+
+All axes are linear. Timing error bars show one sample standard deviation
+when at least two measurements are available.
 Speedup divides the sequential mean by the parallel mean for the same size.
 Efficiency divides speedup by the worker count and expresses it as a percentage.
-
-Regenerate plots from a saved CSV without running the factorisation again.
-
-```sh
-uv run benchmarks/plot.py benchmarks/results/experiment-01/threads_raw.csv
-```

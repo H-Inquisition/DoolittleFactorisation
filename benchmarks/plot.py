@@ -1,17 +1,10 @@
-# /// script
-# requires-python = ">=3.10"
-# dependencies = ["matplotlib>=3.8,<4"]
-# ///
-"""Plot LU timings with uv run benchmarks/plot.py [path/to/method_raw.csv]."""
+"""PNG plotting helpers for the LU benchmark runner."""
 
-import argparse
 import csv
 import math
 import statistics
 from collections import defaultdict
-from pathlib import Path
 
-DEFAULT = Path(__file__).resolve().parent / "results/sequential_raw.csv"
 NAMES = {"threads": "Threaded", "processes": "Multiprocess",
          "mpi": "MPI", "sequential": "Sequential"}
 COLORS = ("#174a76", "#bc5100", "#00836e", "#8d4495", "#9d7600")
@@ -106,9 +99,9 @@ def generate_plots(raw, baseline=None, target=None):
     method = raw.stem.removesuffix("_raw")
     name = NAMES.get(method, "C++")
     unit = "Threads" if method == "threads" else "Processes"
-    output = target or raw.with_name(method + "_time.pdf")
-    if output.suffix not in {".pdf", ".png", ".svg"}:
-        raise ValueError("Choose a PDF, PNG or SVG output")
+    output = target or raw.with_name(f"{method}_time.png")
+    if output.suffix.lower() != ".png":
+        raise ValueError("The output filename must end in .png")
     times = read_times(raw)
     panels = {}
     if method != "sequential":
@@ -129,34 +122,18 @@ def generate_plots(raw, baseline=None, target=None):
 
     plt.rcParams.update({"axes.grid": True, "grid.color": "#e1e7eb",
                          "axes.spines.top": False, "axes.spines.right": False,
-                         "axes.axisbelow": True, "pdf.fonttype": 42})
+                         "axes.axisbelow": True})
     output.parent.mkdir(parents=True, exist_ok=True)
 
     def save(fig, path):
-        for suffix in ([path.suffix] if target else [".pdf", ".png"]):
-            destination = path.with_suffix(suffix)
-            fig.savefig(destination, dpi=300)
-            print(destination)
-        plt.close(fig)
+        try:
+            fig.savefig(path, format="png", dpi=300)
+            print(path)
+        finally:
+            plt.close(fig)
 
     save(runtime_plot(plt, times, name, unit), output)
     for key, (title, data) in panels.items():
         stem = output.stem if target else method
         save(worker_plot(plt, data, name, unit, title),
              output.with_name(f"{stem}_{key}{output.suffix}"))
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("csv", type=Path, nargs="?", default=DEFAULT)
-    parser.add_argument("--baseline", type=Path, help="Sequential raw CSV for scaling")
-    parser.add_argument("-o", "--output", type=Path, help="Runtime plot path (.pdf, .png or .svg)")
-    args = parser.parse_args()
-    try:
-        generate_plots(args.csv, args.baseline, args.output)
-    except (OSError, KeyError, TypeError, ValueError, ImportError) as error:
-        parser.error(str(error))
-
-
-if __name__ == "__main__":
-    main()
