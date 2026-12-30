@@ -5,14 +5,14 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <string_view>
 #include <vector>
 
 /// Times sequential factorisation and optionally checks the Frobenius residual.
 int main(int argc, char** argv) {
-  const bool check_residual = argc == 3 && std::string_view(argv[2]) == "--frobenius";
-  if (argc != 2 && !check_residual) {
-    std::fprintf(stderr, "Usage: %s N [--frobenius]\n", argv[0]);
+  std::optional<unsigned> seed;
+  bool check_residual;
+  if (!parse_options(argc, argv, 2, seed, check_residual)) {
+    std::fprintf(stderr, "Usage: %s N [--frobenius] [--seed SEED]\n", argv[0]);
     return 1;
   }
 
@@ -22,7 +22,7 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  const auto A = generate(dim, matrix_seed());
+  const auto A = generate(dim, seed);
   std::vector<double> L(dim * dim, 0.0);
   std::vector<double> U(dim * dim, 0.0);
 

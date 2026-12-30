@@ -1,16 +1,26 @@
-"""Benchmark the C++ LU executables using their internal timers."""
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["matplotlib>=3.8,<4"]
+# ///
+"""Benchmark the C++ LU executables and generate plots from the measured timings."""
 
 import argparse
 import csv
 import json
-from itertools import product
 import math
-from pathlib import Path
 import statistics
 import subprocess
+from importlib.util import find_spec
+from pathlib import Path
+
+if __package__:
+    from .plot import generate_plots
+else:
+    from plot import generate_plots
 
 HERE = Path(__file__).resolve().parent
-BUILD = HERE.parent / "cpp/build"
+BUILD = HERE.parent / "build"
+FIRST_SEED = 12
 
 
 def load_config(path):
@@ -41,32 +51,31 @@ def load_config(path):
     return method, sizes, runs, workers
 
 
-def command(method, size, workers):
+def command(method, size, workers, seed):
     args = [str(BUILD / method), str(size)]
+    if method in {"threads", "processes"}:
+        args.append(str(workers))
+    args.extend(["--frobenius", "--seed", str(seed)])
     if method == "mpi":
         # Open MPI counts physical cores by default. Allow one rank per logical CPU.
         return ["mpirun", "--use-hwthread-cpus", "-n", str(workers), *args]
-    if method != "sequential":
-        args.append(str(workers))
     return args
 
 
-def measure(method, size, workers):
-    result = subprocess.run(command(method, size, workers), capture_output=True, text=True)
+def measure(method, size, workers, seed):
+    result = subprocess.run(command(method, size, workers, seed), capture_output=True, text=True)
     if result.returncode:
-        raise RuntimeError(f"{method} N={size} workers={workers} failed ({result.returncode}) {result.stderr.strip()}")
+        raise RuntimeError(f"{method} N={size} workers={workers} seed={seed} "
+                           f"failed ({result.returncode}) {result.stderr.strip()}")
     try:
-        timing, *extra = result.stdout.splitlines()
+        timing, residual = result.stdout.splitlines()
+        if not residual.startswith("Frobenius residual: "):
+            raise ValueError
         seconds = float(timing.removeprefix("Factorisation time: ").removesuffix(" s"))
-        norm = None
-        if extra:
-            residual, = extra
-            if not residual.startswith("Frobenius residual: "):
-                raise ValueError
-            norm = float(residual.removeprefix("Frobenius residual: "))
+        norm = float(residual.removeprefix("Frobenius residual: "))
     except ValueError as error:
         raise ValueError(f"unexpected {method} output {result.stdout!r}") from error
-    if not math.isfinite(seconds) or (norm is not None and not math.isfinite(norm)):
+    if not math.isfinite(seconds) or not math.isfinite(norm):
         raise ValueError(f"non-finite measurement for size {size}")
     return seconds, norm
 
@@ -74,31 +83,41 @@ def measure(method, size, workers):
 def benchmark(method, sizes, runs, workers, output):
     executable = BUILD / method
     if not executable.is_file():
-        raise FileNotFoundError(f"Build {executable} first with sh cpp/rebuild.sh")
+        raise FileNotFoundError(f"Build {executable} first with ./rebuild.sh")
     output.mkdir(parents=True, exist_ok=True)
-    with (output / f"{method}_raw.csv").open("w", newline="") as raw, \
-            (output / f"{method}_summary.csv").open("w", newline="") as summary:
+    with (
+        (output / f"{method}_raw.csv").open("w", newline="") as raw,
+        (output / f"{method}_summary.csv").open("w", newline="") as summary,
+    ):
         measurements = csv.writer(raw)
         summaries = csv.writer(summary)
-        measurements.writerow(["size", "workers", "run", "time", "residual"])
+        measurements.writerow(["size", "workers", "run", "time", "residual", "seed"])
         summaries.writerow(["size", "workers", "runs", "mean", "std", "min", "max"])
         print(f"{method} LU, {runs} runs per configuration, times in seconds")
         print(f"{'Size':>8} {'Workers':>8} {'Mean':>12} {'Std':>12} {'Min':>12} {'Max':>12}")
-        for size, count in product(sizes, workers):
-            times = []
-            for run in range(1, runs + 1):
-                seconds, norm = measure(method, size, count)
-                measurements.writerow([size, count, run, seconds, norm])
-                raw.flush()
-                times.append(seconds)
-            mean = statistics.mean(times)
-            std = statistics.stdev(times) if runs > 1 else None
-            low, high = min(times), max(times)
-            summaries.writerow([size, count, runs, mean, std, low, high])
-            summary.flush()
-            deviation = f"{std:.6f}" if std is not None else "N/A"
-            print(f"{size:8} {count:8} {mean:12.6f} {deviation:>12} {low:12.6f} {high:12.6f}", flush=True)
-    print(f"Saved CSV files in {output}")
+        for size in sizes:
+            for count in workers:
+                times = []
+                for run in range(1, runs + 1):
+                    seed = FIRST_SEED + run - 1
+                    seconds, norm = measure(method, size, count, seed)
+                    measurements.writerow([size, count, run, seconds, norm, seed])
+                    raw.flush()
+                    times.append(seconds)
+                mean = statistics.mean(times)
+                std = statistics.stdev(times) if runs > 1 else None
+                low, high = min(times), max(times)
+                summaries.writerow([size, count, runs, mean, std, low, high])
+                summary.flush()
+                deviation = f"{std:.6f}" if std is not None else "N/A"
+                print(f"{size:8} {count:8} {mean:12.6f} {deviation:>12} {low:12.6f} {high:12.6f}", flush=True)
+    print(f"Saved CSV files in {output}", flush=True)
+    raw_path = output / f"{method}_raw.csv"
+    if find_spec("matplotlib") is None:
+        # Keep plain python3 invocations working with uv-managed dependencies.
+        subprocess.run(["uv", "run", HERE / "plot.py", raw_path], check=True)
+    else:
+        generate_plots(raw_path)
 
 
 if __name__ == "__main__":
@@ -108,5 +127,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         benchmark(*load_config(args.config), args.output)
-    except (OSError, ValueError, RuntimeError) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         parser.error(str(error))

@@ -10,20 +10,26 @@
 namespace {
 
 int run(int argc, char** argv, int rank) {
-  size_t dim = 0;
-  if (argc == 2) {
-    dim = parse_positive(argv[1]);
+  std::optional<unsigned> seed;
+  bool check_residual;
+  if (!parse_options(argc, argv, 2, seed, check_residual)) {
+    if (rank == 0) {
+      std::fprintf(stderr, "Usage: mpirun -n PROCESSES %s N [--frobenius] [--seed SEED]\n",
+                   argv[0]);
+    }
+    return 1;
   }
+
+  const size_t dim = parse_positive(argv[1]);
   if (!valid_dimension(dim) || dim > INT_MAX) {
     if (rank == 0) {
-      std::fprintf(stderr, "Usage: mpirun -n PROCESSES %s N\n", argv[0]);
+      std::fprintf(stderr, "Invalid matrix size\n");
     }
     return 1;
   }
 
   std::vector<double> A;
   if (rank == 0) {
-    constexpr unsigned seed = 12;
     A = generate(dim, seed);
   } else {
     A.resize(dim * dim);
@@ -57,6 +63,10 @@ int run(int argc, char** argv, int rank) {
   }
 
   std::printf("Factorisation time: %.6f s\n", elapsed);
+  if (!check_residual) {
+    return 0;
+  }
+
   const double norm = residual(A, L, U, dim);
   std::printf("Frobenius residual: %.5e\n", norm);
   if (!std::isfinite(norm)) {

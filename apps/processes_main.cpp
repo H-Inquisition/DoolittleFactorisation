@@ -12,8 +12,9 @@
 
 namespace {
 
-/// Times process creation, factorisation and shutdown. Verification runs last.
-int run(std::span<const double> A, size_t dim, size_t process_count) {
+/// Times process creation, factorisation and shutdown. Optional verification runs last.
+int run(std::span<const double> A, size_t dim, size_t process_count,
+        bool check_residual) {
   // A single anonymous mapping provides two zero-filled, shared matrices.
   const size_t entries = dim * dim;
   const size_t bytes = 2 * entries * sizeof(double);
@@ -42,6 +43,11 @@ int run(std::span<const double> A, size_t dim, size_t process_count) {
   const std::chrono::duration<double> elapsed = end - start;
   std::printf("Factorisation time: %.5f s\n", elapsed.count());
 
+  if (!check_residual) {
+    munmap(mapping, bytes);
+    return 0;
+  }
+
   const double residual_norm = residual(A, L, U, dim);
   munmap(mapping, bytes);
   std::printf("Frobenius residual: %.5e\n", residual_norm);
@@ -51,8 +57,10 @@ int run(std::span<const double> A, size_t dim, size_t process_count) {
 } // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 3) {
-    std::fprintf(stderr, "Usage: %s N PROCESSES\n", argv[0]);
+  std::optional<unsigned> seed;
+  bool check_residual;
+  if (!parse_options(argc, argv, 3, seed, check_residual)) {
+    std::fprintf(stderr, "Usage: %s N PROCESSES [--frobenius] [--seed SEED]\n", argv[0]);
     return 1;
   }
 
@@ -65,8 +73,8 @@ int main(int argc, char** argv) {
   }
 
   try {
-    const auto A = generate(dim, matrix_seed());
-    return run(A, dim, process_count);
+    const auto A = generate(dim, seed);
+    return run(A, dim, process_count, check_residual);
   } catch (const std::bad_alloc&) {
     std::fprintf(stderr, "Could not allocate input matrix\n");
     return 1;

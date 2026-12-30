@@ -8,14 +8,12 @@
 #include <cstdio>
 #include <vector>
 
-/// Times the threaded factorisation and reports the Frobenius residual.
-/// @param argc Argument count including the program name. Must be 3.
-/// @param argv Program name, matrix dimension and total thread count.
-/// @return 0 for a finite residual norm, or 1 for invalid arguments,
-///         factorisation failure or a non-finite result.
+/// Times threaded factorisation and optionally checks the Frobenius residual.
 int main(int argc, char** argv) {
-  if (argc != 3) {
-    std::fprintf(stderr, "Usage: %s N THREADS\n", argv[0]);
+  std::optional<unsigned> seed;
+  bool check_residual;
+  if (!parse_options(argc, argv, 3, seed, check_residual)) {
+    std::fprintf(stderr, "Usage: %s N THREADS [--frobenius] [--seed SEED]\n", argv[0]);
     return 1;
   }
 
@@ -27,7 +25,7 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  const auto A = generate(dim, matrix_seed());
+  const auto A = generate(dim, seed);
   std::vector<double> L(dim * dim, 0.0);
   std::vector<double> U(dim * dim, 0.0);
 
@@ -49,7 +47,11 @@ int main(int argc, char** argv) {
   const std::chrono::duration<double> elapsed = end - start;
   std::printf("Factorisation time: %.5f s\n", elapsed.count());
 
-  double residual_norm = residual(A, L, U, dim);
+  if (!check_residual) {
+    return 0;
+  }
+
+  const double residual_norm = residual(A, L, U, dim);
   std::printf("Frobenius residual: %.5e\n", residual_norm);
   return std::isfinite(residual_norm) ? 0 : 1;
 }

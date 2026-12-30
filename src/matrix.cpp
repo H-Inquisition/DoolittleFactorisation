@@ -4,9 +4,9 @@
 #include <cmath>
 #include <random>
 
-std::vector<double> generate(size_t dim, unsigned seed) {
+std::vector<double> generate(size_t dim, std::optional<unsigned> seed) {
   std::vector<double> A(dim * dim);
-  std::mt19937 rng(seed);
+  std::mt19937 rng(seed ? *seed : std::random_device{}());
   std::uniform_real_distribution<double> dist(-100.0, 100.0);
 
   for (double& entry : A) {

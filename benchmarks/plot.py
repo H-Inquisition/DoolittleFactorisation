@@ -101,56 +101,61 @@ def worker_plot(plt, data, name, unit, metric):
     return fig
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("csv", type=Path, nargs="?", default=DEFAULT)
-    parser.add_argument("--baseline", type=Path, help="Sequential raw CSV for scaling")
-    parser.add_argument("-o", "--output", type=Path, help="Runtime plot path (.pdf, .png or .svg)")
-    args = parser.parse_args()
-    method = args.csv.stem.removesuffix("_raw")
+def generate_plots(raw, baseline=None, target=None):
+    """Render a benchmark CSV, using a sibling sequential CSV when available."""
+    method = raw.stem.removesuffix("_raw")
     name = NAMES.get(method, "C++")
     unit = "Threads" if method == "threads" else "Processes"
-    output = args.output or args.csv.with_name(method + "_time.pdf")
+    output = target or raw.with_name(method + "_time.pdf")
     if output.suffix not in {".pdf", ".png", ".svg"}:
-        parser.error("Choose a PDF, PNG or SVG output")
-    try:
-        times = read_times(args.csv)
-        panels = {}
-        if method != "sequential":
-            panels["scalability"] = ("Scalability", times)
-            baseline = args.baseline or args.csv.with_name("sequential_raw.csv")
-            if baseline.exists() or args.baseline:
-                speed, efficiency = scaling(times, read_times(baseline))
+        raise ValueError("Choose a PDF, PNG or SVG output")
+    times = read_times(raw)
+    panels = {}
+    if method != "sequential":
+        panels["scalability"] = ("Scalability", times)
+        source = baseline or raw.with_name("sequential_raw.csv")
+        if source.exists() or baseline:
+            reference = read_times(source)
+            if baseline or all((n, 1) in reference for n, _ in times):
+                speed, efficiency = scaling(times, reference)
                 panels["speedup"] = ("Speedup", speed)
                 panels["efficiency"] = ("Efficiency (%)", efficiency)
-            else:
-                print(f"No {baseline}. Skipping speedup and efficiency.")
-    except (OSError, KeyError, TypeError, ValueError) as error:
-        parser.error(str(error))
+        if "speedup" not in panels:
+            print(f"No matching baseline in {source}. Skipping speedup and efficiency.")
 
-    try:
-        import matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-    except ModuleNotFoundError as error:
-        parser.error(f"{error}. Run with uv run benchmarks/plot.py {args.csv}")
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
     plt.rcParams.update({"axes.grid": True, "grid.color": "#e1e7eb",
                          "axes.spines.top": False, "axes.spines.right": False,
                          "axes.axisbelow": True, "pdf.fonttype": 42})
     output.parent.mkdir(parents=True, exist_ok=True)
 
     def save(fig, path):
-        for suffix in ([path.suffix] if args.output else [".pdf", ".png"]):
-            target = path.with_suffix(suffix)
-            fig.savefig(target, dpi=300)
-            print(target)
+        for suffix in ([path.suffix] if target else [".pdf", ".png"]):
+            destination = path.with_suffix(suffix)
+            fig.savefig(destination, dpi=300)
+            print(destination)
         plt.close(fig)
 
     save(runtime_plot(plt, times, name, unit), output)
     for key, (title, data) in panels.items():
-        stem = output.stem if args.output else method
+        stem = output.stem if target else method
         save(worker_plot(plt, data, name, unit, title),
              output.with_name(f"{stem}_{key}{output.suffix}"))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("csv", type=Path, nargs="?", default=DEFAULT)
+    parser.add_argument("--baseline", type=Path, help="Sequential raw CSV for scaling")
+    parser.add_argument("-o", "--output", type=Path, help="Runtime plot path (.pdf, .png or .svg)")
+    args = parser.parse_args()
+    try:
+        generate_plots(args.csv, args.baseline, args.output)
+    except (OSError, KeyError, TypeError, ValueError, ImportError) as error:
+        parser.error(str(error))
 
 
 if __name__ == "__main__":

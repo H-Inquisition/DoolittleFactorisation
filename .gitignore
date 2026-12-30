@@ -1,8 +1,6 @@
-*target
 .idea/
-
-build/
-
-
-/benchmarks/results
-/benchmarks/results
+.cache/
+/build/
+__pycache__/
+/benchmarks/results/*
+!/benchmarks/results/.gitkeep
