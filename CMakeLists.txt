@@ -9,7 +9,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Threads REQUIRED)
 find_package(MPI REQUIRED COMPONENTS CXX)
 
-add_compile_options(-Wall -Wextra)
+add_compile_options(
+    $<$<COMPILE_LANGUAGE:CXX>:-Wall>
+    $<$<COMPILE_LANGUAGE:CXX>:-Wextra>
+    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-Wall,-Wextra>
+)
 
 add_library(lu STATIC
     src/cli.cpp
@@ -30,3 +34,23 @@ foreach(method IN ITEMS sequential threads processes mpi)
     target_link_libraries(${method} PRIVATE lu)
 endforeach()
 target_link_libraries(mpi PRIVATE lu_mpi)
+
+if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+    set(CMAKE_CUDA_ARCHITECTURES 75 80 86 89)
+endif()
+include(CheckLanguage)
+check_language(CUDA)
+if(CMAKE_CUDA_COMPILER)
+    enable_language(CUDA)
+    set(CMAKE_CUDA_STANDARD 17)
+    set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+    set(CMAKE_CUDA_EXTENSIONS OFF)
+
+    add_library(lu_cuda STATIC src/lu_cuda.cu)
+    target_include_directories(lu_cuda PUBLIC include)
+
+    add_executable(cuda apps/cuda_main.cpp)
+    target_link_libraries(cuda PRIVATE lu lu_cuda)
+else()
+    message(STATUS "CUDA compiler not found; skipping cuda target")
+endif()

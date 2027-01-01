@@ -28,6 +28,7 @@ METHODS = {
     "threads": "Benchmark multithreaded factorisation",
     "processes": "Benchmark local processes using shared memory",
     "mpi": "Benchmark MPI processes with mpirun",
+    "cuda": "Benchmark CUDA GPU factorisation",
 }
 
 
@@ -61,7 +62,7 @@ def load_config(path, method):
 
 def command(method, size, workers, seed):
     args = [str(BUILD / method), str(size)]
-    if method in {"threads", "processes"}:
+    if method in {"threads", "processes", "cuda"}:
         args.append(str(workers))
     args.extend(["--frobenius", "--seed", str(seed)])
     if method == "mpi":
@@ -202,10 +203,15 @@ def main():
         if paths:
             parser.error("--full cannot be combined with individual method flags")
         for method in METHODS:
+            if (
+                method == "cuda"
+                and (BUILD / "sequential").is_file()
+                and not (BUILD / "cuda").is_file()
+            ):
+                print("Skipping cuda (executable not built)", flush=True)
+                continue
             filename = "baseline.json" if method == "sequential" else "parallel.json"
             paths[method] = HERE / "configs" / filename
-    elif not paths:
-        parser.error("choose at least one method or --full")
 
     try:
         run_benchmarks(paths, args.output)

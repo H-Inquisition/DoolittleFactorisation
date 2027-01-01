@@ -1,7 +1,7 @@
 # Doolittle factorisation
 
 Factor a random square matrix into **A = LU** without pivoting. Choose a
-sequential C++20 implementation, threads, local processes or MPI. The
+sequential C++20 implementation, threads, local processes, MPI or CUDA. The
 Python benchmark runner compares the implementations and saves CSVs and
 PNG graphs automatically.
 
@@ -12,11 +12,14 @@ Run all commands from the **repository root** in a Unix-like shell.
 - **C++ executables** require CMake 3.20+, a C++20 compiler and standard
   library, and Open MPI with its development files and `mpirun`. The build
   requires Open MPI even if you only plan to run the sequential executable.
+- **CUDA executable (optional)** requires the NVIDIA CUDA Toolkit (`nvcc`)
+  and a compatible GPU. When `nvcc` is not found, CMake skips `build/cuda`
+  automatically.
 - **Benchmarks and graphs** also require Python 3.10+ and Matplotlib.
 
 ## Build and run
 
-Build all four executables in Release mode and time a 256 × 256 matrix.
+Build all available executables in Release mode and time a 256 × 256 matrix.
 
 ```sh
 ./rebuild.sh
@@ -24,7 +27,7 @@ Build all four executables in Release mode and time a 256 × 256 matrix.
 ```
 
 By default, C++ picks a random seed and prints only the factorisation time
-in seconds. To compare all four methods on the **same matrix** and check
+in seconds. To compare all methods on the **same matrix** and check
 the result, use the same size and seed in each command.
 
 ```sh
@@ -32,12 +35,13 @@ the result, use the same size and seed in each command.
 ./build/threads 256 2 --seed 13 --frobenius
 ./build/processes 256 2 --seed 13 --frobenius
 mpirun -n 2 ./build/mpi 256 --seed 13 --frobenius
+./build/cuda 256 2 --seed 13 --frobenius
 ```
 
 | Argument | Meaning |
 | --- | --- |
 | `256` | Matrix dimension N. C++ draws N × N entries uniformly from [−100, 100). |
-| `2` after the dimension | Total threads or local processes, including the calling thread or parent process. |
+| `2` after the dimension | Total threads, local processes (including the calling thread or parent process), or CUDA thread blocks (256 threads per block). |
 | `mpirun -n 2` | Start two MPI ranks. Rank zero generates the matrix and broadcasts it. |
 | `--seed 13` | Reproduce the input on the same build. Any unsigned decimal seed, including zero, is valid. |
 | `--frobenius` | Compute and print the Frobenius norm of LU − A after timing. |
@@ -115,7 +119,18 @@ python3 benchmarks/benchmark.py \
     --output benchmarks/results/mpi-comparison
 ```
 
-**Full benchmark** — run sequential, threads, processes and MPI in that order.
+**CUDA with a baseline** — each value in `workers` sets the number of GPU
+thread blocks (256 threads per block).
+
+```sh
+python3 benchmarks/benchmark.py \
+    --sequential benchmarks/configs/baseline.json \
+    --cuda benchmarks/configs/parallel.json \
+    --output benchmarks/results/cuda-comparison
+```
+
+**Full benchmark** — run sequential, threads, processes, MPI and (when
+built) CUDA in that order.
 
 ```sh
 python3 benchmarks/benchmark.py --full --output benchmarks/results/full
@@ -123,13 +138,15 @@ python3 benchmarks/benchmark.py --full --output benchmarks/results/full
 
 The bundled configs cover 16 dimensions from 100 to 1600 in steps of 100,
 five repetitions and 1, 2, 4, 8 and 16 workers per parallel method. A full
-run collects **1,280 measurements**. If Open MPI reports too few slots,
-use a custom parallel config with fewer workers and pass it to `--mpi`.
+run collects **1,680 measurements** when `build/cuda` is built (**1,280**
+without CUDA). If Open MPI reports too few slots, use a custom parallel
+config with fewer workers and pass it to `--mpi`.
 
 ### Configure a comparison
 
 - `--sequential` takes a config with `matrix_sizes` and `runs_per_size`.
-- `--threads`, `--processes` and `--mpi` also require a `workers` list.
+- `--threads`, `--processes`, `--mpi` and `--cuda` also require a `workers`
+  list (for `--cuda`, each value sets the number of GPU thread blocks).
 - Sizes, worker counts and repetition counts are positive integers. Config
   filenames are arbitrary. The flag selects the method.
 - Each method can appear once. The runner always executes selected methods

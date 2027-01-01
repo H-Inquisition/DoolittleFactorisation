@@ -6,7 +6,9 @@ import statistics
 from collections import defaultdict
 
 NAMES = {"threads": "Threaded", "processes": "Multiprocess",
-         "mpi": "MPI", "sequential": "Sequential"}
+         "mpi": "MPI", "cuda": "CUDA", "sequential": "Sequential"}
+UNITS = {"threads": "Threads", "processes": "Processes",
+         "mpi": "Processes", "cuda": "Thread blocks"}
 COLORS = ("#174a76", "#bc5100", "#00836e", "#8d4495", "#9d7600")
 MARKERS = "os^DX"
 
@@ -98,7 +100,7 @@ def generate_plots(raw, baseline=None, target=None):
     """Render a benchmark CSV, using a sibling sequential CSV when available."""
     method = raw.stem.removesuffix("_raw")
     name = NAMES.get(method, "C++")
-    unit = "Threads" if method == "threads" else "Processes"
+    unit = UNITS.get(method, "Processes")
     output = target or raw.with_name(f"{method}_time.png")
     if output.suffix.lower() != ".png":
         raise ValueError("The output filename must end in .png")
