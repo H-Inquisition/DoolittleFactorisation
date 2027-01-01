@@ -165,6 +165,17 @@ def run_benchmarks(paths, output):
         benchmark(method, sizes, workers, seeds[:runs], output)
 
 
+def cuda_available():
+    executable = BUILD / "cuda"
+    if not executable.is_file():
+        return False
+    try:
+        probe = subprocess.run([str(executable), "16", "1"], capture_output=True)
+    except OSError:
+        return False
+    return probe.returncode == 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     for method, description in METHODS.items():
@@ -179,7 +190,7 @@ def main():
     parser.add_argument(
         "--full",
         action="store_true",
-        help="Run all four methods with baseline.json and parallel.json",
+        help="Run all available methods with baseline.json and parallel.json",
     )
     parser.add_argument(
         "--output",
@@ -206,12 +217,14 @@ def main():
             if (
                 method == "cuda"
                 and (BUILD / "sequential").is_file()
-                and not (BUILD / "cuda").is_file()
+                and not cuda_available()
             ):
-                print("Skipping cuda (executable not built)", flush=True)
+                print("Skipping cuda (not built or no compatible GPU)", flush=True)
                 continue
             filename = "baseline.json" if method == "sequential" else "parallel.json"
             paths[method] = HERE / "configs" / filename
+    elif not paths:
+        parser.error("choose at least one method or --full")
 
     try:
         run_benchmarks(paths, args.output)

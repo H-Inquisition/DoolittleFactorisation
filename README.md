@@ -70,8 +70,30 @@ python3 benchmarks/benchmark.py --help
 
 In each new shell, run `. build/venv/bin/activate` to reuse this environment.
 
-### Example of benchmark usage
+### Automated benchmark wrapper (`run_benchmarks.sh`)
 
+To rebuild the project and run both the bundled suite (`N = 100..1600`, saved
+to `benchmarks/results/full/`) and the full-scale report suite (`N = 500..4550`,
+saved to `benchmarks/results/full-4550/`), use the root-level wrapper script:
+
+```sh
+./run_benchmarks.sh
+```
+
+The script automatically probes whether a compatible CUDA GPU is available
+(skipping `cuda` if `build/cuda` was not built or no working GPU is detected)
+and limits MPI worker counts to the logical CPU slots supported by Open MPI.
+It also detects `build/venv/bin/python3` when the virtual environment is not
+activated.
+
+| Flag | Effect |
+| --- | --- |
+| `--no-cuda` | Skip CUDA benchmarks even if a compatible GPU is present. |
+| `--bundled-only` | Run only the bundled suite (`N = 100..1600`). |
+| `--large-only` | Run only the full-scale suite (`N = 500..4550`). |
+| `-h`, `--help` | Show usage information. |
+
+### Example of benchmark usage
 
 ```sh
 python3 benchmarks/benchmark.py \
@@ -129,8 +151,8 @@ python3 benchmarks/benchmark.py \
     --output benchmarks/results/cuda-comparison
 ```
 
-**Full benchmark** — run sequential, threads, processes, MPI and (when
-built) CUDA in that order.
+**Full benchmark** — run sequential, threads, processes, MPI and (when built
+and a compatible GPU is available) CUDA in that order.
 
 ```sh
 python3 benchmarks/benchmark.py --full --output benchmarks/results/full
@@ -138,9 +160,10 @@ python3 benchmarks/benchmark.py --full --output benchmarks/results/full
 
 The bundled configs cover 16 dimensions from 100 to 1600 in steps of 100,
 five repetitions and 1, 2, 4, 8 and 16 workers per parallel method. A full
-run collects **1,680 measurements** when `build/cuda` is built (**1,280**
+run collects **1,680 measurements** when CUDA is available (**1,280**
 without CUDA). If Open MPI reports too few slots, use a custom parallel
-config with fewer workers and pass it to `--mpi`.
+config with fewer workers and pass it to `--mpi` (or run `./run_benchmarks.sh`,
+which adjusts MPI worker counts automatically).
 
 ### Configure a comparison
 
@@ -186,6 +209,7 @@ input differences and execution noise. Every benchmark run enables
 ```text
 CMakeLists.txt       C++ targets and dependencies
 rebuild.sh           Release build in build/
+run_benchmarks.sh    Automated benchmark runner with CUDA and MPI detection
 apps/                One <method>_main.cpp entry point per executable
 include/             C++ headers
 src/                 LU algorithms, matrix operations and CLI helpers
